@@ -1,36 +1,65 @@
 from langchain_openai import ChatOpenAI
 from langchain.prompts import PromptTemplate
+from langchain_core.output_parsers import JsonOutputParser, StrOutputParser
+from pydantic import Field, BaseModel
 from dotenv import load_dotenv
+from langchain.globals import set_debug
 import os
+
+set_debug(True)
 
 load_dotenv()
 api_key = os.getenv("GOOGLE_API_KEY")
 
-numero_dias = 7
-numero_criancas = 2
-atividade = "outdoor activities"
+class Destino(BaseModel):
+    cidade: str = Field("A cidade recomendada para visitar")
+    motivo: str = Field("Motivo pelo qual é interessante visitar")
 
-modelo_de_prompt = PromptTemplate(
+class Restaurantes(BaseModel):
+    cidade: str = Field("A cidade recomendada para visitar")
+    restaurantes: str = Field("Restaurantes recomendados na cidade")
+
+parseador_destino = JsonOutputParser(pydantic_object=Destino)
+parseador_restaurantes = JsonOutputParser(pydantic_object=Restaurantes)
+
+prompt_cidade = PromptTemplate(
     template="""
-    Crie um roteiro de viagem de {dias} dias,
-    para uma familia com {numero_criancas} criancas,
-    que gostam de {atividade}"""
+    Sugira uma cidade dado o meu interesse por {interesse}.
+    {formato_de_saida}
+    """,
+    input_variables=["interesse"],
+    partial_variables={"formato_de_saida": parseador_destino.get_format_instructions()}
 )
 
-prompt = modelo_de_prompt.format(
-    dias=numero_dias,
-    numero_criancas=numero_criancas,
-    atividade=atividade
+prompt_restaurantes = PromptTemplate(
+    template="""
+    Sugira restaurantes populares em {cidade}.
+    {formato_de_saida}
+    """,
+    partial_variables={"formato_de_saida": parseador_restaurantes.get_format_instructions()}
 )
 
-print("Prompt:\n", prompt)
+prompt_cultural = PromptTemplate(
+    template = "Sugira atividades e locais culturais em {cidade}"
+)
 
 modelo = ChatOpenAI(
-    model="gemini-3.1-flash-lite-preview",
+    model="gemini-2.5-flash-lite",
     temperature=0.5,
     api_key=api_key,
     base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
 )
 
-resposta = modelo.invoke(prompt)
-print(resposta.content)
+cadeia_1 = prompt_cidade | modelo | parseador_destino
+cadeia_2 = prompt_restaurantes | modelo | parseador_restaurantes
+cadeia_3 = prompt_cultural | modelo | StrOutputParser()
+
+cadeia = (cadeia_1 | cadeia_2 | cadeia_3)
+
+resposta = cadeia.invoke(
+    {
+    "interesse": "outdoor activities"
+    }
+)
+
+print(resposta)
